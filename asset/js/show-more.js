@@ -1,6 +1,24 @@
 document.addEventListener("DOMContentLoaded", function () {
     console.log("ShowMore: DOM loaded, starting processing");
 
+    // Read configuration from global object (set by Module.php) or use embedded placeholders
+    var showMoreMode, showMoreLimit, excludedProperties, expandAllEnabled;
+
+    if (typeof window.ShowMoreConfig !== 'undefined') {
+        // New method: read from global config
+        console.log("ShowMore: Configuration loaded:", window.ShowMoreConfig);
+        showMoreMode = window.ShowMoreConfig.mode;
+        showMoreLimit = window.ShowMoreConfig.limit;
+        excludedProperties = window.ShowMoreConfig.excludedProperties;
+        expandAllEnabled = window.ShowMoreConfig.expandAllEnabled;
+    } else {
+        // Old method: embedded placeholders (fallback)
+        showMoreMode = "__SHOW_MORE_MODE__";
+        showMoreLimit = __SHOW_MORE_LIMIT__;
+        excludedProperties = __EXCLUDED_PROPERTIES__;
+        expandAllEnabled = __EXPAND_ALL_ENABLED__;
+    }
+
     // Global variables for expand all functionality
     let expandAllButton = null;
     let expandAllContainer = null;
@@ -19,7 +37,7 @@ document.addEventListener("DOMContentLoaded", function () {
         var fullText = tempDiv.textContent || tempDiv.innerText;
 
         console.log("=== truncateHTML START ===");
-        console.log("Input html:", html);
+        console.log("Input html:", html.substring(0, 100) + "...");
         console.log("maxLength:", maxLength, "mode:", mode);
 
         // If content is already short enough, return as-is
@@ -46,7 +64,6 @@ document.addEventListener("DOMContentLoaded", function () {
 
         function walkNode(node) {
             if (currentLength >= targetLength) {
-                console.log("Stopping - reached target");
                 return false;
             }
 
@@ -55,27 +72,20 @@ document.addEventListener("DOMContentLoaded", function () {
                 var textArray = Array.from(text);
                 var remainingLength = targetLength - currentLength;
 
-                console.log("TEXT_NODE:", text);
-                console.log("  textArray.length:", textArray.length, "remainingLength:", remainingLength);
-
                 if (textArray.length <= remainingLength) {
                     currentLength += textArray.length;
                     result += text;
-                    console.log("  Added full text, currentLength now:", currentLength);
                 } else {
                     var truncated = textArray.slice(0, remainingLength);
-                    console.log("  Truncating to", remainingLength, "chars");
                     if (mode === 'words') {
                         var truncatedStr = truncated.join("");
                         var lastSpace = truncatedStr.lastIndexOf(' ');
                         if (lastSpace > remainingLength * 0.8) {
                             truncated = truncated.slice(0, lastSpace);
-                            console.log("  Adjusted to word boundary at", lastSpace);
                         }
                     }
                     result += truncated.join("");
                     currentLength = targetLength;
-                    console.log("  Added truncated text, currentLength now:", currentLength);
                     return false;
                 }
             } else if (node.nodeType === 1) {  // ELEMENT_NODE
@@ -93,14 +103,12 @@ document.addEventListener("DOMContentLoaded", function () {
                 // Process children
                 for (var i = 0; i < node.childNodes.length; i++) {
                     if (!walkNode(node.childNodes[i])) {
-                        break; // Stop if we've reached the limit
+                        break;
                     }
                 }
 
                 result += '</' + tagName + '>';
             }
-            console.log("Final result:", result);
-            console.log("Result length (Array.from):", Array.from(result).length);
             return true;
         }
 
@@ -111,6 +119,7 @@ document.addEventListener("DOMContentLoaded", function () {
             }
         }
 
+        console.log("=== truncateHTML END ===");
         return result;
     }
 
@@ -118,8 +127,6 @@ document.addEventListener("DOMContentLoaded", function () {
     function createExpandAllButton() {
         expandAllContainer = document.createElement('div');
         expandAllContainer.className = 'show-more-expand-all-container hidden';
-
-        // Override the fixed positioning with inline styles
         expandAllContainer.style.position = 'static';
         expandAllContainer.style.background = 'transparent';
         expandAllContainer.style.border = 'none';
@@ -141,29 +148,23 @@ document.addEventListener("DOMContentLoaded", function () {
                 const isCurrentlyExpanded = container.classList.contains('expanded');
 
                 if (isExpandingAll && !isCurrentlyExpanded) {
-                    // Expand this item
                     contentSpan.innerHTML = container.getAttribute('data-full-html');
                     button.textContent = button.getAttribute('data-hide-text');
                     container.classList.add('expanded');
                 } else if (!isExpandingAll && isCurrentlyExpanded) {
-                    // Collapse this item
                     contentSpan.innerHTML = container.getAttribute('data-truncated-html');
                     button.textContent = button.getAttribute('data-show-text');
                     container.classList.remove('expanded');
                 }
             });
 
-            // Update button text
             expandAllButton.textContent = isExpandingAll ? 'Collapse all' : 'Expand all';
         });
 
         expandAllContainer.appendChild(expandAllButton);
 
-        // FIXED: More robust DOM insertion strategy
-        // Try multiple insertion points with proper error handling
+        // Try multiple insertion strategies
         let inserted = false;
-
-        // Try 1: After item heading, before metadata dl
         const itemHeading = document.querySelector('h3');
         const metadataSection = document.querySelector('dl');
 
@@ -171,12 +172,12 @@ document.addEventListener("DOMContentLoaded", function () {
             try {
                 itemHeading.parentNode.insertBefore(expandAllContainer, metadataSection);
                 inserted = true;
+                console.log("ShowMore: Expand all button inserted after heading");
             } catch (e) {
-                console.log("ShowMore: Method 1 failed, trying alternative");
+                console.log("ShowMore: Insertion method 1 failed:", e);
             }
         }
 
-        // Try 2: After heading if same parent check failed
         if (!inserted && itemHeading) {
             try {
                 if (itemHeading.nextSibling) {
@@ -185,181 +186,166 @@ document.addEventListener("DOMContentLoaded", function () {
                     itemHeading.parentNode.appendChild(expandAllContainer);
                 }
                 inserted = true;
+                console.log("ShowMore: Expand all button inserted via method 2");
             } catch (e) {
-                console.log("ShowMore: Method 2 failed, trying alternative");
+                console.log("ShowMore: Insertion method 2 failed:", e);
             }
         }
 
-        // Try 3: Before metadata section
         if (!inserted && metadataSection) {
             try {
                 metadataSection.parentNode.insertBefore(expandAllContainer, metadataSection);
                 inserted = true;
+                console.log("ShowMore: Expand all button inserted via method 3");
             } catch (e) {
-                console.log("ShowMore: Method 3 failed, trying alternative");
+                console.log("ShowMore: Insertion method 3 failed:", e);
             }
         }
 
-        // Try 4: Fallback - append to body
         if (!inserted) {
             try {
                 document.body.appendChild(expandAllContainer);
                 inserted = true;
-                console.log("ShowMore: Used fallback insertion method");
+                console.log("ShowMore: Expand all button inserted as fallback");
             } catch (e) {
-                console.error("ShowMore: All insertion methods failed", e);
+                console.error("ShowMore: All insertion methods failed:", e);
             }
         }
     }
 
-    // First handle any existing show-more-btn elements (from view helper usage)
-    const showMoreButtons = document.querySelectorAll(".show-more-btn");
+    // Check if we should process this page
+    var isItemShowPage = document.body.classList.contains("item") &&
+        document.body.classList.contains("show");
 
-    showMoreButtons.forEach(function (button) {
-        button.addEventListener("click", function () {
-            const container = button.closest(".show-more-content");
-            const contentSpan = container.querySelector(".content-text");
-            const isExpanded = container.classList.contains("expanded");
+    console.log("ShowMore: Is item show page?", isItemShowPage);
+    console.log("ShowMore: Body classes:", document.body.className);
 
-            if (isExpanded) {
-                // Collapse
-                contentSpan.textContent = container.dataset.truncatedContent;
-                button.textContent = button.dataset.showText;
-                container.classList.remove("expanded");
-            } else {
-                // Expand
-                contentSpan.textContent = container.dataset.fullContent;
-                button.textContent = button.dataset.hideText;
-                container.classList.add("expanded");
-            }
+    if (!isItemShowPage) {
+        console.log("ShowMore: Not an item show page, exiting");
+        return;
+    }
+
+    console.log("ShowMore: Processing item show page");
+    console.log("ShowMore: Mode:", showMoreMode, "Limit:", showMoreLimit);
+
+    // Exit if limit is 0 (disabled)
+    if (showMoreLimit === 0) {
+        console.log("ShowMore: Limit is 0, functionality disabled");
+        return;
+    }
+
+    // Create expand all button if enabled
+    if (expandAllEnabled) {
+        createExpandAllButton();
+    }
+
+    function isPropertyExcluded(propertyLabel) {
+        if (!excludedProperties || excludedProperties.length === 0) {
+            return false;
+        }
+
+        return excludedProperties.some(function (term) {
+            var localPart = term.split(':')[1];
+            var spacedLabel = localPart.replace(/([A-Z])/g, ' $1').toLowerCase().trim();
+            return propertyLabel.toLowerCase() === spacedLabel ||
+                propertyLabel.toLowerCase().includes(localPart.toLowerCase());
         });
-    });
+    }
 
-    // Auto-apply ShowMore to item metadata if on item show page
-    if (document.body.classList.contains("item") && document.body.classList.contains("show")) {
-        console.log("ShowMore: On item show page");
+    // Process each property
+    var dtElements = document.querySelectorAll("dt");
+    console.log("ShowMore: Found", dtElements.length, "dt elements");
 
-        // Configuration is embedded directly in the script
-        var showMoreMode = "__SHOW_MORE_MODE__";
-        var showMoreLimit = __SHOW_MORE_LIMIT__;
-        var excludedProperties = __EXCLUDED_PROPERTIES__;
-        var expandAllEnabled = __EXPAND_ALL_ENABLED__;
-        console.log("ShowMore: Mode:", showMoreMode, "Limit:", showMoreLimit);
+    dtElements.forEach(function (dt) {
+        var propertyLabel = dt.textContent.trim();
 
-        // Create expand all button if enabled
-        if (expandAllEnabled) {
-            createExpandAllButton();
+        if (isPropertyExcluded(propertyLabel)) {
+            console.log("ShowMore: Skipping excluded property:", propertyLabel);
+            return;
         }
 
-        function isPropertyExcluded(propertyLabel) {
-            return excludedProperties.some(function (term) {
-                // Extract the local part of the term and compare with label
-                var localPart = term.split(':')[1];
-                // Handle camelCase to spaced words (e.g., accessRights -> access rights)
-                var spacedLabel = localPart.replace(/([A-Z])/g, ' $1').toLowerCase().trim();
-                return propertyLabel.toLowerCase() === spacedLabel || propertyLabel.toLowerCase().includes(localPart.toLowerCase());
-            });
-        }
+        console.log("ShowMore: Processing property:", propertyLabel);
+        var nextElement = dt.nextElementSibling;
 
-        // Process each property
-        var dtElements = document.querySelectorAll("dt");
+        while (nextElement && nextElement.tagName === "DD") {
+            var valueContent = nextElement.querySelector(".value-content");
 
-        dtElements.forEach(function (dt) {
-            var propertyLabel = dt.textContent.trim();
-            if (isPropertyExcluded(propertyLabel)) {
-                return;
-            }
-            console.log("ShowMore: Found", propertyLabel, "property");
-            var nextElement = dt.nextElementSibling;
+            if (valueContent) {
+                var originalText = valueContent.textContent.trim();
+                var originalHTML = valueContent.innerHTML;
+                var needsTruncation = false;
 
-            while (nextElement && nextElement.tagName === "DD") {
-                var valueContent = nextElement.querySelector(".value-content");
-                if (valueContent) {
-                    var originalText = valueContent.textContent.trim();
-                    var originalHTML = valueContent.innerHTML;
-                    var needsTruncation = false;
-
-                    if (showMoreMode === "words") {
-                        var wordCount = countWords(originalText);
-                        needsTruncation = wordCount > showMoreLimit;
-                        console.log("ShowMore: Word count:", wordCount, "Needs truncation:", needsTruncation);
-                    } else {
-                        needsTruncation = Array.from(originalText).length > showMoreLimit;
-                        console.log("ShowMore: Character count:", originalText.length, "Needs truncation:", needsTruncation);
-                    }
-                    if (showMoreLimit === 0) {
-                        needsTruncation = false;
-                    }
-
-                    if (needsTruncation) {
-                        console.log("ShowMore: Applying truncation to", propertyLabel);
-
-                        // Create properly truncated HTML
-                        var truncatedHTML = truncateHTML(originalHTML, showMoreLimit, showMoreMode);
-                        console.log("Truncated HTML returned:", truncatedHTML);
-                        console.log("Truncated HTML length:", Array.from(truncatedHTML).length);
-                        var uniqueId = "show-more-" + Math.random().toString(36).substr(2, 9);
-                        var container = document.createElement("div");
-                        container.className = "show-more-content show-more-metadata";
-                        container.id = uniqueId;
-
-                        var contentSpan = document.createElement("span");
-                        contentSpan.className = "content-text";
-                        contentSpan.innerHTML = truncatedHTML; // Start with properly truncated HTML
-
-                        var button = document.createElement("button");
-                        button.type = "button";
-                        button.className = "show-more-btn";
-                        button.setAttribute("data-show-text", "Show more");
-                        button.setAttribute("data-hide-text", "Show less");
-                        button.textContent = "Show more";
-
-                        // Store both versions
-                        container.setAttribute("data-full-html", originalHTML);
-                        container.setAttribute("data-truncated-html", truncatedHTML);
-                        console.log("data-full-html:", container.getAttribute("data-full-html"));
-                        console.log("data-truncated-html:", container.getAttribute("data-truncated-html"));
-
-                        // Add to tracking array for expand all functionality
-                        showMoreContainers.push(container);
-
-                        button.addEventListener("click", (function (btnContainer, btnContentSpan, btnButton) {
-                            return function () {
-                                var isExpanded = btnContainer.classList.contains("expanded");
-
-                                if (isExpanded) {
-                                    // Collapse - show truncated HTML
-                                    btnContentSpan.innerHTML = btnContainer.getAttribute("data-truncated-html");
-                                    btnButton.textContent = btnButton.getAttribute("data-show-text");
-                                    btnContainer.classList.remove("expanded");
-                                } else {
-                                    // Expand - show full HTML
-                                    btnContentSpan.innerHTML = btnContainer.getAttribute("data-full-html");
-                                    btnButton.textContent = btnButton.getAttribute("data-hide-text");
-                                    btnContainer.classList.add("expanded");
-                                }
-                            };
-                        })(container, contentSpan, button));
-
-                        container.appendChild(contentSpan);
-                        container.appendChild(document.createTextNode(" "));
-                        container.appendChild(button);
-
-                        valueContent.innerHTML = "";
-                        valueContent.appendChild(container);
-
-                        console.log("ShowMore: Successfully applied to", propertyLabel);
-                    }
+                if (showMoreMode === "words") {
+                    var wordCount = countWords(originalText);
+                    needsTruncation = wordCount > showMoreLimit;
+                    console.log("ShowMore:", propertyLabel, "- Word count:", wordCount, "Needs truncation:", needsTruncation);
+                } else {
+                    var charCount = Array.from(originalText).length;
+                    needsTruncation = charCount > showMoreLimit;
+                    console.log("ShowMore:", propertyLabel, "- Character count:", charCount, "Needs truncation:", needsTruncation);
                 }
 
-                nextElement = nextElement.nextElementSibling;
-            }
-        });
+                if (needsTruncation) {
+                    console.log("ShowMore: Applying truncation to", propertyLabel);
 
-        // Show expand all button if we have containers and it's enabled
-        if (expandAllEnabled && showMoreContainers.length > 0) {
-            expandAllContainer.classList.remove('hidden');
-            console.log("ShowMore: Expand all button shown with", showMoreContainers.length, "containers");
+                    var truncatedHTML = truncateHTML(originalHTML, showMoreLimit, showMoreMode);
+                    var uniqueId = "show-more-" + Math.random().toString(36).substr(2, 9);
+                    var container = document.createElement("div");
+                    container.className = "show-more-content show-more-metadata";
+                    container.id = uniqueId;
+
+                    var contentSpan = document.createElement("span");
+                    contentSpan.className = "content-text";
+                    contentSpan.innerHTML = truncatedHTML;
+
+                    var button = document.createElement("button");
+                    button.type = "button";
+                    button.className = "show-more-btn";
+                    button.setAttribute("data-show-text", "Show more");
+                    button.setAttribute("data-hide-text", "Show less");
+                    button.textContent = "Show more";
+
+                    container.setAttribute("data-full-html", originalHTML);
+                    container.setAttribute("data-truncated-html", truncatedHTML);
+
+                    showMoreContainers.push(container);
+
+                    button.addEventListener("click", (function (btnContainer, btnContentSpan, btnButton) {
+                        return function () {
+                            var isExpanded = btnContainer.classList.contains("expanded");
+
+                            if (isExpanded) {
+                                btnContentSpan.innerHTML = btnContainer.getAttribute("data-truncated-html");
+                                btnButton.textContent = btnButton.getAttribute("data-show-text");
+                                btnContainer.classList.remove("expanded");
+                            } else {
+                                btnContentSpan.innerHTML = btnContainer.getAttribute("data-full-html");
+                                btnButton.textContent = btnButton.getAttribute("data-hide-text");
+                                btnContainer.classList.add("expanded");
+                            }
+                        };
+                    })(container, contentSpan, button));
+
+                    container.appendChild(contentSpan);
+                    container.appendChild(document.createTextNode(" "));
+                    container.appendChild(button);
+
+                    valueContent.innerHTML = "";
+                    valueContent.appendChild(container);
+
+                    console.log("ShowMore: Successfully applied to", propertyLabel);
+                }
+            }
+
+            nextElement = nextElement.nextElementSibling;
         }
+    });
+
+    // Show expand all button if we have containers
+    if (expandAllEnabled && showMoreContainers.length > 0) {
+        expandAllContainer.classList.remove('hidden');
+        console.log("ShowMore: Expand all button shown with", showMoreContainers.length, "containers");
     }
+
+    console.log("ShowMore: Processing complete");
 });
