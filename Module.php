@@ -4,7 +4,7 @@ namespace ShowMore;
 use Omeka\Module\AbstractModule;
 use Laminas\EventManager\Event;
 use Laminas\EventManager\SharedEventManagerInterface;
-use Laminas\ServiceManager\ServiceLocatorInterface;
+use Laminas\Mvc\MvcEvent;
 
 class Module extends AbstractModule
 {
@@ -13,7 +13,7 @@ class Module extends AbstractModule
         return include __DIR__ . '/config/module.config.php';
     }
 
-    public function onBootstrap($event)
+    public function onBootstrap(MvcEvent $event)
     {
         parent::onBootstrap($event);
 
@@ -26,21 +26,36 @@ class Module extends AbstractModule
 
     public function attachListeners(SharedEventManagerInterface $sharedEventManager)
     {
-        // Auto-inject CSS and JavaScript on item show pages
+        // Attach to item show page view events
         $sharedEventManager->attach(
             'Omeka\Controller\Site\Item',
             'view.show.after',
             [$this, 'injectShowMoreAssets']
         );
+
+        // Also attach to head event for earlier injection
+        $sharedEventManager->attach(
+            'Omeka\Controller\Site\Item',
+            'view.show.before',
+            [$this, 'injectShowMoreAssets']
+        );
     }
 
     /**
-     * Inject Show More assets specifically on item show pages
+     * Inject Show More assets on item show pages
      */
     public function injectShowMoreAssets(Event $event)
     {
         $view = $event->getTarget();
+
+        // Prevent double-injection
+        static $injected = false;
+        if ($injected) {
+            return;
+        }
+
         $this->injectAssets($view);
+        $injected = true;
     }
 
     /**
@@ -48,34 +63,68 @@ class Module extends AbstractModule
      */
     protected function injectAssets($view)
     {
-        // Check if site has Show More enabled (has settings configured)
-        $showMoreMode = $view->siteSetting('show_more_mode');
-        $showMoreLimit = $view->siteSetting('show_more_limit', 0);
-        $expandAllEnabled = $view->siteSetting('show_more_expand_all_enabled', true);
+        try {
+            // Check if site has Show More enabled
+            $showMoreMode = $view->siteSetting('show_more_mode');
+            $showMoreLimit = (int) $view->siteSetting('show_more_limit', 0);
+            $expandAllEnabled = (bool) $view->siteSetting('show_more_expand_all_enabled', true);
 
-        // Get excluded property IDs and convert to terms
-        $excludedPropertyIds = $view->siteSetting('show_more_excluded_properties', []);
-        $excludedPropertyTerms = $this->getPropertyTerms($view, $excludedPropertyIds);
+            // Get excluded property IDs and convert to terms
+            $excludedPropertyIds = $view->siteSetting('show_more_excluded_properties', []);
+            if (!is_array($excludedPropertyIds)) {
+                $excludedPropertyIds = [];
+            }
 
-        // Only inject assets if show more is configured for this site
-        if ($showMoreMode) {
-            $view->headStyle()->appendStyle($this->getShowMoreCss());
+            $excludedPropertyTerms = $this->getPropertyTerms($view, $excludedPropertyIds);
 
-            // Inject JavaScript with configuration including excluded property terms and expand all setting
-            $jsWithConfig = str_replace(
-                ['__SHOW_MORE_MODE__', '__SHOW_MORE_LIMIT__', '__EXCLUDED_PROPERTIES__', '__EXPAND_ALL_ENABLED__'],
-                [
-                    $view->escapeJs($showMoreMode),
-                    (int) $showMoreLimit,
-                    json_encode($excludedPropertyTerms),
-                    $expandAllEnabled ? 'true' : 'false'
-                ],
-                $this->getShowMoreJs()
+            // Log for debugging
+            error_log('ShowMore: Injecting assets - Mode: ' . $showMoreMode . ', Limit: ' . $showMoreLimit);
+
+            // Only inject assets if show more is configured
+            if (!$showMoreMode || $showMoreLimit === 0) {
+                error_log('ShowMore: Not injecting - mode or limit not set');
+                return;
+            }
+
+            // Use proper asset URLs instead of inline injection
+            $assetUrl = $view->plugin('assetUrl');
+
+            // Add CSS file
+            $cssUrl = $assetUrl('css/show-more.css', 'ShowMore');
+            $view->headLink()->appendStylesheet($cssUrl);
+            error_log('ShowMore: Added CSS: ' . $cssUrl);
+
+            // Create configuration as a separate script block
+            $config = [
+                'mode' => $showMoreMode,
+                'limit' => $showMoreLimit,
+                'excludedProperties' => $excludedPropertyTerms,
+                'expandAllEnabled' => $expandAllEnabled
+            ];
+
+            // Inject configuration before the main script
+            $configScript = sprintf(
+                'window.ShowMoreConfig = %s; console.log("ShowMore config loaded:", window.ShowMoreConfig);',
+                json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)
             );
-            $view->headScript()->appendScript($jsWithConfig);
+
+            $view->headScript()->appendScript($configScript);
+            error_log('ShowMore: Added config script');
+
+            // Add main JavaScript file
+            $jsUrl = $assetUrl('js/show-more.js', 'ShowMore');
+            $view->headScript()->appendFile($jsUrl);
+            error_log('ShowMore: Added JS: ' . $jsUrl);
+
+        } catch (\Exception $e) {
+            error_log('ShowMore: Error injecting assets: ' . $e->getMessage());
+            error_log('ShowMore: Stack trace: ' . $e->getTraceAsString());
         }
     }
 
+    /**
+     * Get property terms from property IDs
+     */
     protected function getPropertyTerms($view, $propertyIds)
     {
         if (empty($propertyIds)) {
@@ -88,26 +137,11 @@ class Module extends AbstractModule
             foreach ($properties as $property) {
                 $terms[] = $property->term();
             }
+            error_log('ShowMore: Loaded ' . count($terms) . ' excluded property terms');
         } catch (\Exception $e) {
-            // Fail silently - just return empty array
+            error_log('ShowMore: Error getting property terms: ' . $e->getMessage());
         }
 
         return $terms;
-    }
-
-    /**
-     * Get CSS for Show More functionality
-     */
-    protected function getShowMoreCss()
-    {
-        return file_get_contents(__DIR__ . '/asset/css/show-more.css');
-    }
-
-    /**
-     * Get JavaScript for Show More functionality
-     */
-    protected function getShowMoreJs()
-    {
-        return file_get_contents(__DIR__ . '/asset/js/show-more.js');
     }
 }
